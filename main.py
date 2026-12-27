@@ -1,281 +1,415 @@
 """
-Main Application Entry Point for PDF NoteMaster
-A modern Windows desktop application for reading PDFs, extracting words & phrases
-with a single click or drag, and managing notes across all languages.
+Main Application Entry Point for PDF NoteMaster Studio
+Hardware-accelerated Modern Glassmorphism Desktop UI powered by Edge WebView2 (pywebview)
+and PyMuPDF Unicode text extraction engine.
 """
 
 import os
 import sys
+import base64
 import ctypes
 
-# Ensure console and internal strings use UTF-8 on Windows
+# Safely configure UTF-8 streams when console handles exist (safe for --noconsole EXE)
 if sys.platform == "win32":
+    for _sname in ("stdout", "stderr"):
+        _stream = getattr(sys, _sname, None)
+        if _stream is not None and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8")
+            except Exception:
+                pass
+
+import webview
+from pdf_engine import PDFEngine
+
+
+def get_base_dir() -> str:
+    """Resolves root directory in both Python source and PyInstaller frozen EXE."""
+    if getattr(sys, "frozen", False):
+        return getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def get_resource_dir(folder_name: str) -> str:
+    candidates = [
+        os.path.join(get_base_dir(), folder_name),
+        os.path.join(os.path.dirname(os.path.abspath(sys.executable)), folder_name),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), folder_name),
+    ]
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return candidates[0]
+
+
+def _hex_to_colorref(hex_color: str) -> int:
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def apply_win11_dwm_styling(
+    hwnd: int,
+    is_dark: bool = True,
+    ico_path: str | None = None,
+    caption_hex: str | None = None,
+    border_hex: str | None = None,
+):
+    """Applies Windows 11 DWM rounded corners, matching ambience titlebar, and custom taskbar icon."""
+    if sys.platform != "win32" or not hwnd:
+        return
     try:
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
+        dwmapi = ctypes.windll.dwmapi
+
+        # Immersive dark mode (20)
+        dark_val = ctypes.c_int(1 if is_dark else 0)
+        dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+
+        # Rounded window corners (33 -> DWMWCP_ROUND = 2)
+        corner_pref = ctypes.c_int(2)
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner_pref), ctypes.sizeof(corner_pref))
+
+        # Seamless caption & border colors matching active spatial ambience
+        cap_hex = caption_hex or ("#110D29" if is_dark else "#DCEBFF")
+        brd_hex = border_hex or ("#3B2D70" if is_dark else "#93C5FD")
+        cap_col = ctypes.c_int(_hex_to_colorref(cap_hex))
+        brd_col = ctypes.c_int(_hex_to_colorref(brd_hex))
+        dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap_col), ctypes.sizeof(cap_col))
+        dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(brd_col), ctypes.sizeof(brd_col))
+
+        # Apply native Win32 big & small window icons
+        if ico_path and os.path.exists(ico_path):
+            user32 = ctypes.windll.user32
+            hicon_big = user32.LoadImageW(None, ico_path, 1, 48, 48, 0x0010)
+            hicon_small = user32.LoadImageW(None, ico_path, 1, 16, 16, 0x0010)
+            if hicon_big:
+                user32.SendMessageW(hwnd, 0x0080, 1, hicon_big)
+            if hicon_small:
+                user32.SendMessageW(hwnd, 0x0080, 0, hicon_small)
     except Exception:
         pass
 
-import tkinter as tk
-from tkinter import messagebox
-import customtkinter as ctk
-from PIL import Image, ImageTk
 
-from pdf_engine import PDFEngine
-from pdf_viewer import PDFViewer
-from notepad_panel import NotepadPanel
-
-class PDFNoteMasterApp(ctk.CTk):
-    def __init__(self):
-        super().__init__()
-        
-        # 1. Windows Taskbar AppUserModelID Setup
-        self._setup_windows_app_id()
-        
-        # 2. Window Properties
-        self.title("PDF NoteMaster - Multilingual PDF Reader & Quick NotePad")
-        self.geometry("1280x800")
-        self.minsize(960, 600)
-        
-        # App root directory
-        self.app_dir = os.path.dirname(os.path.abspath(__file__))
-        self.assets_dir = os.path.join(self.app_dir, "assets")
-        
-        # 3. Load & Apply Icon
-        self._load_app_icon()
-        
-        # 4. Initialize Core Engine
-        self.engine = PDFEngine()
-        
-        # 5. Build UI Layout
-        self._build_top_bar()
-        self._build_main_split()
-        self._build_status_bar()
-        
-        # 6. Global Keybindings
-        self.bind("<Control-o>", lambda e: self.viewer.open_file_dialog())
-        self.bind("<Control-s>", lambda e: self.notepad.save_to_file())
-        self.bind("<Control-c>", lambda e: self.notepad.copy_all())
-        self.bind("<Left>", lambda e: self.viewer.prev_page())
-        self.bind("<Right>", lambda e: self.viewer.next_page())
-        self.bind("<F1>", lambda e: self.show_help())
-        
-        # Check if a sample PDF exists and offer/load it or update status
-        sample_path = os.path.join(self.assets_dir, "multilingual_sample.pdf")
-        if os.path.exists(sample_path):
-            self.viewer.load_pdf(sample_path)
-            self.set_status("Loaded multilingual sample document. Click any word or drag across text to add to notes!")
+def set_hwnd_opacity(hwnd: int, alpha: float):
+    """Applies smooth Win32 layered window translucency (0.80 - 1.00)."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        alpha = max(0.80, min(1.0, float(alpha)))
+        user32 = ctypes.windll.user32
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        LWA_ALPHA = 0x00000002
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if alpha >= 0.999:
+            user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)
         else:
-            self.set_status("Ready. Click 'Open PDF' to begin reading and taking notes.")
+            if not (style & WS_EX_LAYERED):
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED)
+            user32.SetLayeredWindowAttributes(hwnd, 0, int(round(alpha * 255)), LWA_ALPHA)
+    except Exception:
+        pass
 
-    def _setup_windows_app_id(self):
-        """Ensures the Windows taskbar displays our custom icon rather than Python's default."""
+
+class PDFBridgeAPI:
+    """Clean JSON-RPC bridge exposed to the WebView2 Glassmorphism frontend."""
+
+    def __init__(self, assets_dir: str):
+        self._window = None
+        self._hwnd = 0
+        self._assets_dir = assets_dir
+        self._engine = PDFEngine()
+        self._ico_path = os.path.join(assets_dir, "app_icon.ico")
+
+    def _attach_window(self, window):
+        self._window = window
+
+    def _resolve_hwnd(self) -> int:
+        if self._hwnd:
+            return self._hwnd
         try:
-            myappid = 'antigravity.pdfnotemaster.multilingual.1.0'
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
+            if self._window is not None and getattr(self._window, "native", None) is not None:
+                handle = getattr(self._window.native, "Handle", None)
+                if handle is not None:
+                    self._hwnd = int(handle.ToInt64())
+                    return self._hwnd
+        except Exception:
+            pass
+        if sys.platform == "win32":
+            try:
+                self._hwnd = int(
+                    ctypes.windll.user32.FindWindowW(None, "PDF NoteMaster Studio")
+                )
+            except Exception:
+                pass
+        return self._hwnd
+
+    def _build_page_payload(self, page_num: int, dpi_scale: float = 2.0) -> dict:
+        rendered = self._engine.render_page_png_b64(page_num, dpi_scale=dpi_scale)
+        raw_words = self._engine.get_words(page_num)
+        words = [
+            [
+                round(w[0], 2),
+                round(w[1], 2),
+                round(w[2], 2),
+                round(w[3], 2),
+                w[4],
+                w[5],
+                w[6],
+                w[7],
+            ]
+            for w in raw_words
+        ]
+        rendered["words"] = words
+        rendered["pageNum"] = page_num
+        return rendered
+
+    def _load_document(self, file_path: str) -> dict:
+        self._engine.open_document(file_path)
+        return {
+            "isOpen": True,
+            "filePath": file_path,
+            "fileName": os.path.basename(file_path),
+            "pageCount": self._engine.page_count,
+            "pageNum": 0,
+            "pageData": self._build_page_payload(0, dpi_scale=2.0),
+        }
+
+    def get_initial_state(self) -> dict:
+        logo_url = None
+        png_path = os.path.join(self._assets_dir, "app_icon.png")
+        if os.path.exists(png_path):
+            try:
+                with open(png_path, "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode("ascii")
+                    logo_url = f"data:image/png;base64,{b64}"
+            except Exception:
+                pass
+
+        doc_payload = {"isOpen": False}
+        for sample_name in ("multilingual_sample.pdf", "sample_multilingual.pdf"):
+            candidate = os.path.join(self._assets_dir, sample_name)
+            if os.path.exists(candidate):
+                try:
+                    doc_payload = self._load_document(candidate)
+                    break
+                except Exception:
+                    pass
+
+        return {"logoDataUrl": logo_url, "doc": doc_payload}
+
+    def open_pdf_dialog(self) -> dict:
+        if not self._window:
+            return {"isOpen": False}
+        dialog_type = getattr(webview, "FileDialog", None)
+        open_mode = dialog_type.OPEN if dialog_type else webview.OPEN_DIALOG
+        result = self._window.create_file_dialog(
+            open_mode,
+            allow_multiple=False,
+            file_types=("PDF Documents (*.pdf)", "All Files (*.*)"),
+        )
+        if not result:
+            return {"isOpen": False}
+        chosen = result[0] if isinstance(result, (list, tuple)) else result
+        if not chosen:
+            return {"isOpen": False}
+        try:
+            return self._load_document(str(chosen))
+        except Exception as e:
+            return {"isOpen": False, "error": str(e)}
+
+    def load_sample_pdf(self) -> dict:
+        for sample_name in ("multilingual_sample.pdf", "sample_multilingual.pdf"):
+            candidate = os.path.join(self._assets_dir, sample_name)
+            if os.path.exists(candidate):
+                try:
+                    return self._load_document(candidate)
+                except Exception as e:
+                    return {"isOpen": False, "error": str(e)}
+        return {"isOpen": False, "error": "Sample PDF not found in assets."}
+
+    def get_page_data(self, page_num: int, dpi_scale: float = 2.0) -> dict:
+        if not self._engine.is_open():
+            return {"error": "No PDF open"}
+        try:
+            return self._build_page_payload(int(page_num), float(dpi_scale))
+        except Exception as e:
+            return {"error": str(e)}
+
+    def get_thumbnails(self, max_pages: int = 60) -> list:
+        if not self._engine.is_open():
+            return []
+        limit = min(int(max_pages), self._engine.page_count)
+        thumbs = []
+        for idx in range(limit):
+            try:
+                rendered = self._engine.render_page_png_b64(idx, dpi_scale=0.28)
+                thumbs.append({"pageNum": idx, "dataUrl": rendered["dataUrl"]})
+            except Exception:
+                pass
+        return thumbs
+
+    def get_word_at(self, page_num: int, pdf_x: float, pdf_y: float):
+        if not self._engine.is_open():
+            return None
+        w = self._engine.get_word_at_point(int(page_num), float(pdf_x), float(pdf_y))
+        if not w:
+            return None
+        return [round(w[0], 2), round(w[1], 2), round(w[2], 2), round(w[3], 2), w[4]]
+
+    def extract_selection(
+        self, page_num: int, x0: float, y0: float, x1: float, y1: float
+    ) -> dict:
+        if not self._engine.is_open():
+            return {"text": "", "rects": []}
+        text, rects = self._engine.get_text_in_selection(
+            int(page_num), float(x0), float(y0), float(x1), float(y1)
+        )
+        clean_rects = [[round(r[0], 2), round(r[1], 2), round(r[2], 2), round(r[3], 2)] for r in rects]
+        return {"text": text, "rects": clean_rects}
+
+    def search_page(self, page_num: int, query: str) -> list:
+        if not self._engine.is_open() or not query:
+            return []
+        rects = self._engine.search_text(int(page_num), str(query))
+        return [[round(r.x0, 2), round(r.y0, 2), round(r.x1, 2), round(r.y1, 2)] for r in rects]
+
+    def save_notes_dialog(self, content: str) -> dict:
+        if not self._window or not content:
+            return {"saved": False}
+        dialog_type = getattr(webview, "FileDialog", None)
+        save_mode = dialog_type.SAVE if dialog_type else webview.SAVE_DIALOG
+        result = self._window.create_file_dialog(
+            save_mode,
+            save_filename="extracted_notes.txt",
+            file_types=("Text Document (*.txt)", "Markdown Document (*.md)", "All Files (*.*)"),
+        )
+        if not result:
+            return {"saved": False}
+        target = result[0] if isinstance(result, (list, tuple)) else result
+        if not target:
+            return {"saved": False}
+        try:
+            with open(str(target), "w", encoding="utf-8") as f:
+                f.write(content.rstrip() + "\n")
+            return {"saved": True, "path": str(target)}
+        except Exception as e:
+            return {"saved": False, "error": str(e)}
+
+    def copy_to_clipboard(self, content: str) -> bool:
+        try:
+            import tkinter as tk
+            r = tk.Tk()
+            r.withdraw()
+            r.clipboard_clear()
+            r.clipboard_append(content)
+            r.update()
+            r.destroy()
+            return True
+        except Exception:
+            return False
+
+    def set_window_opacity(self, alpha: float) -> bool:
+        hwnd = self._resolve_hwnd()
+        set_hwnd_opacity(hwnd, float(alpha))
+        return True
+
+    def set_window_theme(self, is_dark: bool) -> bool:
+        hwnd = self._resolve_hwnd()
+        apply_win11_dwm_styling(hwnd, is_dark=bool(is_dark), ico_path=self._ico_path)
+        return True
+
+    def set_window_ambience(self, is_dark: bool, caption_hex: str, border_hex: str) -> bool:
+        hwnd = self._resolve_hwnd()
+        apply_win11_dwm_styling(
+            hwnd,
+            is_dark=bool(is_dark),
+            ico_path=self._ico_path,
+            caption_hex=str(caption_hex),
+            border_hex=str(border_hex),
+        )
+        return True
+
+
+def _setup_windows_taskbar_id():
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "antigravity.pdfnotemaster.studio.3.2"
+            )
         except Exception:
             pass
 
-    def _load_app_icon(self):
-        """Loads and applies the generated icon to window titlebar and taskbar."""
-        ico_path = os.path.join(self.assets_dir, "app_icon.ico")
-        png_path = os.path.join(self.assets_dir, "app_icon.png")
-        
-        if os.path.exists(ico_path):
-            try:
-                self.iconbitmap(ico_path)
-            except Exception:
-                pass
-                
-        if os.path.exists(png_path):
-            try:
-                icon_img = Image.open(png_path)
-                self.tk_icon = ImageTk.PhotoImage(icon_img.resize((32, 32), Image.Resampling.LANCZOS))
-                self.iconphoto(False, self.tk_icon)
-            except Exception:
-                pass
 
-    def _build_top_bar(self):
-        """Creates the sleek top application header."""
-        self.top_bar = ctk.CTkFrame(self, height=48, corner_radius=0, fg_color=("gray90", "gray14"))
-        self.top_bar.pack(fill="x", side="top")
-        
-        # App Logo & Name
-        png_path = os.path.join(self.assets_dir, "app_icon.png")
-        if os.path.exists(png_path):
-            try:
-                logo_pil = Image.open(png_path).resize((26, 26), Image.Resampling.LANCZOS)
-                self.logo_img = ctk.CTkImage(light_image=logo_pil, dark_image=logo_pil, size=(26, 26))
-                logo_label = ctk.CTkLabel(self.top_bar, image=self.logo_img, text="")
-                logo_label.pack(side="left", padx=(14, 8), pady=8)
-            except Exception:
-                pass
-                
-        app_title = ctk.CTkLabel(
-            self.top_bar,
-            text="PDF NoteMaster",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold")
-        )
-        app_title.pack(side="left", padx=(0, 6), pady=8)
-        
-        version_badge = ctk.CTkLabel(
-            self.top_bar,
-            text="v1.0 Multilingual",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            fg_color=("gray80", "gray25"),
-            corner_radius=4,
-            padx=6,
-            pady=1
-        )
-        version_badge.pack(side="left", padx=(0, 15), pady=8)
-        
-        # Load Sample Button
-        self.sample_btn = ctk.CTkButton(
-            self.top_bar,
-            text="🌐 Load Multilingual Sample",
-            command=self.load_sample_pdf,
-            width=175,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "gray28"),
-            hover_color=("gray65", "gray35"),
-            text_color=("black", "white")
-        )
-        self.sample_btn.pack(side="left", padx=5, pady=8)
-        
-        # Right Side: Help & Theme Toggle
-        self.help_btn = ctk.CTkButton(
-            self.top_bar,
-            text="❓ Help / Guide",
-            command=self.show_help,
-            width=100,
-            height=28,
-            font=ctk.CTkFont(size=11),
-            fg_color=("gray75", "gray28"),
-            text_color=("black", "white")
-        )
-        self.help_btn.pack(side="right", padx=(5, 14), pady=8)
-        
-        self.theme_switch = ctk.CTkSwitch(
-            self.top_bar,
-            text="Dark Mode",
-            command=self.toggle_theme,
-            font=ctk.CTkFont(size=11),
-            width=40,
-            height=20
-        )
-        self.theme_switch.select()  # Default to Dark Mode
-        self.theme_switch.pack(side="right", padx=10, pady=8)
+def _get_safe_window_bounds() -> tuple[int, int, int, int]:
+    """Calculates DPI-aware logical window bounds comfortably inside the Windows work area."""
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            rect = wintypes.RECT()
+            # SPI_GETWORKAREA = 0x0030 (excludes Windows Taskbar)
+            user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
+            dpi = user32.GetDpiForSystem() or 96
+            scale = dpi / 96.0
+            avail_w = int((rect.right - rect.left) / scale)
+            avail_h = int((rect.bottom - rect.top) / scale)
+            w = min(1200, max(960, avail_w - 44))
+            h = min(680, max(560, avail_h - 36))
+            x = max(10, int(rect.left / scale) + (avail_w - w) // 2)
+            y = max(8, int(rect.top / scale) + (avail_h - h) // 2)
+            return (w, h, x, y)
+        except Exception:
+            pass
+    return (1180, 670, 60, 40)
 
-    def _build_main_split(self):
-        """Creates the side-by-side layout: PDF Viewer (Left) and Notepad (Right)."""
-        self.main_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.main_container.pack(fill="both", expand=True, padx=8, pady=4)
-        
-        # Configure grid columns: Left 65%, Right 35%
-        self.main_container.grid_columnconfigure(0, weight=65)
-        self.main_container.grid_columnconfigure(1, weight=35)
-        self.main_container.grid_rowconfigure(0, weight=1)
-        
-        # Left Pane: PDF Viewer
-        self.viewer = PDFViewer(
-            self.main_container,
-            engine=self.engine,
-            on_text_selected=self.on_text_captured,
-            status_callback=self.set_status
+
+def create_app_window():
+    _setup_windows_taskbar_id()
+
+    assets_dir = get_resource_dir("assets")
+    ui_dir = get_resource_dir("ui")
+    index_path = os.path.join(ui_dir, "index.html")
+    ico_path = os.path.join(assets_dir, "app_icon.ico")
+
+    bridge = PDFBridgeAPI(assets_dir=assets_dir)
+    win_w, win_h, win_x, win_y = _get_safe_window_bounds()
+
+    window = webview.create_window(
+        title="PDF NoteMaster Studio",
+        url=index_path,
+        js_api=bridge,
+        width=win_w,
+        height=win_h,
+        x=win_x,
+        y=win_y,
+        min_size=(940, 550),
+        background_color="#110D29",
+        text_select=False,
+    )
+    bridge._attach_window(window)
+
+    def _on_shown():
+        hwnd = bridge._resolve_hwnd()
+        apply_win11_dwm_styling(
+            hwnd,
+            is_dark=True,
+            ico_path=ico_path,
+            caption_hex="#110D29",
+            border_hex="#3B2D70",
         )
-        self.viewer.grid(row=0, column=0, sticky="nsew", padx=(0, 4), pady=0)
-        
-        # Right Pane: Notepad
-        self.notepad = NotepadPanel(
-            self.main_container,
-            status_callback=self.set_status
-        )
-        self.notepad.grid(row=0, column=1, sticky="nsew", padx=(4, 0), pady=0)
 
-    def _build_status_bar(self):
-        """Bottom status bar with message and encoding badges."""
-        self.status_bar = ctk.CTkFrame(self, height=26, corner_radius=0, fg_color=("gray88", "gray16"))
-        self.status_bar.pack(fill="x", side="bottom")
-        
-        self.status_label = ctk.CTkLabel(
-            self.status_bar,
-            text="Ready",
-            font=ctk.CTkFont(size=11),
-            anchor="w"
-        )
-        self.status_label.pack(side="left", padx=12, pady=3)
-        
-        # Badges on right
-        lang_badge = ctk.CTkLabel(
-            self.status_bar,
-            text="All Languages (UTF-8) ✓",
-            font=ctk.CTkFont(size=10, weight="bold"),
-            text_color=("#2B8A3E", "#40C057")
-        )
-        lang_badge.pack(side="right", padx=14, pady=3)
+    window.events.shown += _on_shown
+    return window, bridge, ico_path
 
-    def set_status(self, text: str):
-        """Updates the status bar message."""
-        self.status_label.configure(text=text)
-
-    def on_text_captured(self, text: str, page_num: int):
-        """Callback invoked when user clicks a word or drags a selection on the PDF."""
-        if not text:
-            return
-            
-        if self.notepad.is_auto_add_enabled():
-            self.notepad.add_word(text, page_num)
-        else:
-            self.set_status(f"Selected: '{text}' (Auto-add is OFF)")
-
-    def load_sample_pdf(self):
-        """Loads the included multilingual sample PDF."""
-        sample_path = os.path.join(self.assets_dir, "multilingual_sample.pdf")
-        if os.path.exists(sample_path):
-            self.viewer.load_pdf(sample_path)
-        else:
-            messagebox.showwarning("File Missing", "Multilingual sample PDF was not found.")
-
-    def toggle_theme(self):
-        """Switches between Dark and Light mode."""
-        if self.theme_switch.get():
-            ctk.set_appearance_mode("Dark")
-            self.viewer.canvas.configure(bg="#2B2B2B")
-        else:
-            ctk.set_appearance_mode("Light")
-            self.viewer.canvas.configure(bg="#E5E5E5")
-        self.viewer.render_current_page()
-
-    def show_help(self):
-        """Shows user guide and keyboard shortcuts."""
-        help_text = (
-            "PDF NoteMaster - Quick Guide\n\n"
-            "1. OPEN A PDF:\n"
-            "   Click 'Open PDF' or press Ctrl+O to browse any PDF.\n\n"
-            "2. ADD WORDS TO NOTEPAD:\n"
-            "   • Click any Word: Instantly highlights the word and appends it to the Notepad!\n"
-            "   • Drag across Text: Highlights phrases/sentences and extracts them in reading order.\n"
-            "   • Formatting Options: Choose Bullet list, Numbered, Line-by-Line, or Page Tag.\n\n"
-            "3. MULTILINGUAL SUPPORT:\n"
-            "   • Supports Latin, Cyrillic, Chinese, Japanese, Korean, Arabic, Hebrew, Hindi, etc.\n"
-            "   • Full UTF-8 Unicode encoding throughout.\n\n"
-            "4. SHORTCUTS:\n"
-            "   • Ctrl + O : Open PDF\n"
-            "   • Ctrl + S : Save Notes (.txt / .md)\n"
-            "   • Ctrl + C : Copy all notes to clipboard\n"
-            "   • Left / Right Arrow : Previous / Next Page\n"
-            "   • Ctrl + Mouse Wheel : Zoom In / Out\n"
-            "   • F1 : Show this Help dialog\n"
-        )
-        messagebox.showinfo("PDF NoteMaster Guide", help_text)
 
 def main():
-    ctk.set_appearance_mode("Dark")
-    ctk.set_default_color_theme("blue")
-    
-    app = PDFNoteMasterApp()
-    app.mainloop()
+    window, bridge, ico_path = create_app_window()
+    start_kwargs = {"gui": "edgechromium", "debug": False}
+    if os.path.exists(ico_path):
+        start_kwargs["icon"] = ico_path
+    webview.start(**start_kwargs)
+
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en" data-ambience="prism">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF NoteMaster Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Vivid Multi-Hue Mesh Wallpaper Canvas (Visible through Frosted Glass) -->
+  <div class="wallpaper-canvas" aria-hidden="true">
+    <div class="mesh-blob blob-1"></div>
+    <div class="mesh-blob blob-2"></div>
+    <div class="mesh-blob blob-3"></div>
+    <div class="mesh-blob blob-4"></div>
+    <div class="mesh-grid-overlay"></div>
+  </div>
+
+  <!-- Spatial 3-Column Studio Shell -->
+  <div class="studio-shell">
+    <!-- 1. Left Floating Frosted Glass Navigation Dock (visionOS / Arc style) -->
+    <nav class="glass-rail" aria-label="Primary Navigation">
+      <div class="rail-top">
+        <!-- Brand Jewel -->
+        <div class="brand-jewel" title="PDF NoteMaster Studio">
+          <img id="brandLogoImg" alt="" style="display:none;" />
+          <svg id="brandFallbackSvg" viewBox="0 0 24 24">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="9" y1="13" x2="15" y2="13"/>
+            <line x1="9" y1="17" x2="13" y2="17"/>
+          </svg>
+        </div>
+
+        <div class="rail-sep"></div>
+
+        <!-- Open PDF CTA Icon -->
+        <button id="btnOpenPdf" class="rail-btn rail-btn-accent" title="Open PDF Document (Ctrl+O)">
+          <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+          <span class="rail-caption">Open</span>
+        </button>
+
+        <!-- Toggle Thumbnails Drawer -->
+        <button id="btnToggleThumbs" class="rail-btn" title="Toggle Page Thumbnails">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+          <span class="rail-caption">Pages</span>
+        </button>
+
+        <!-- Load Sample PDF -->
+        <button id="btnLoadSample" class="rail-btn" title="Load Multilingual Sample PDF">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span class="rail-caption">Sample</span>
+        </button>
+      </div>
+
+      <!-- Center: Live Glass Ambience Wallpaper Switcher -->
+      <div class="rail-ambience" title="Switch Glass Ambience Theme">
+        <span class="rail-mini-label">THEME</span>
+        <button class="ambience-orb active" data-theme-id="prism" style="background:linear-gradient(135deg,#00e5ff,#8b5cf6,#ec4899)" title="Prism Aurora (Dark Glass)"></button>
+        <button class="ambience-orb" data-theme-id="daylight" style="background:linear-gradient(135deg,#ffffff,#7dd3fc,#c4b5fd)" title="Daylight Pearl (Light Glass)"></button>
+        <button class="ambience-orb" data-theme-id="emerald" style="background:linear-gradient(135deg,#10b981,#06b6d4,#1d4ed8)" title="Emerald Borealis"></button>
+        <button class="ambience-orb" data-theme-id="sunset" style="background:linear-gradient(135deg,#f59e0b,#f43f5e,#9333ea)" title="Sunset Velvet"></button>
+      </div>
+
+      <!-- Bottom: Window Frost & Help -->
+      <div class="rail-bottom">
+        <div class="popover-anchor">
+          <button id="btnOpacityToggle" class="rail-icon-only" title="Desktop Window Translucency">
+            <svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          </button>
+          <div id="opacityPopover" class="glass-popover hidden">
+            <div class="popover-row">
+              <span>Desktop Transparency</span>
+              <strong id="spanOpacityVal">100%</strong>
+            </div>
+            <input id="sliderOpacity" type="range" min="84" max="100" value="100" />
+          </div>
+        </div>
+
+        <button id="btnHelp" class="rail-icon-only" title="Keyboard Shortcuts & Guide (F1)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </button>
+      </div>
+    </nav>
+
+    <!-- 2. Collapsible Frosted Page Thumbnails Drawer -->
+    <aside id="thumbSidebar" class="glass-sheet thumb-drawer collapsed">
+      <div class="drawer-header">
+        <span>Pages</span>
+        <span id="thumbCountLabel" class="glass-badge">0</span>
+      </div>
+      <div id="thumbList" class="thumb-list"></div>
+    </aside>
+
+    <!-- 3. Center Spatial PDF Reader Stage -->
+    <section id="pdfPane" class="glass-sheet pdf-stage">
+      <!-- Spacious Stage Top Header (Only Doc Title + Search -> Zero Overlap!) -->
+      <header class="stage-header">
+        <div class="doc-meta">
+          <div class="doc-status-dot"></div>
+          <div class="doc-titles">
+            <h1 id="docFileName" class="doc-title">PDF NoteMaster Studio</h1>
+            <span id="statusText" class="doc-subtitle">Open any multilingual PDF — click a word or drag to capture notes</span>
+          </div>
+        </div>
+
+        <div class="stage-header-right">
+          <div class="glass-search">
+            <svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="inputSearch" type="text" placeholder="Search page (Ctrl+F)..." autocomplete="off" />
+            <span id="searchCountBadge" class="search-count hidden">0</span>
+            <button id="btnClearSearch" class="search-clear hidden" title="Clear Search">
+              <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Empty Welcome Dropzone -->
+      <div id="emptyState" class="empty-stage">
+        <div class="empty-frosted-card">
+          <div class="empty-orb-icon">
+            <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M9 15h6"/><path d="M12 12v6"/></svg>
+          </div>
+          <h2>Spatial Multilingual PDF Reader</h2>
+          <p>Click any single word or drag across sentences on a PDF page to highlight with translucent glass and extract straight into your Note Studio.</p>
+          <div class="empty-cta-row">
+            <button id="btnEmptyOpen" class="btn-luminous">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Open PDF File</span>
+            </button>
+            <button id="btnEmptySample" class="btn-frosted">Load Sample PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scrollable PDF Canvas Viewport -->
+      <div id="pdfViewport" class="pdf-viewport hidden">
+        <div id="pdfScrollInner" class="pdf-scroll-inner">
+          <div id="pagePedestal" class="page-pedestal">
+            <img id="pdfPageImage" class="pdf-page-img" draggable="false" alt="PDF Page" />
+            <div id="overlayLayer" class="overlay-layer">
+              <div id="searchLayer"></div>
+              <div id="highlightLayer"></div>
+              <div id="hoverWordBox" class="hover-word-box hidden"></div>
+              <div id="dragMarquee" class="drag-marquee hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- visionOS Floating Frosted Glass Control Island (Bottom-Center of Stage!) -->
+      <div class="floating-dock-wrap">
+        <div class="floating-glass-dock">
+          <!-- Page Stepper -->
+          <button id="btnPrevPage" class="dock-icon-btn" title="Previous Page (←)">
+            <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <div class="dock-page-box" title="Enter page & press Enter">
+            <input id="inputPageNum" type="text" value="0" aria-label="Page Number" />
+            <span>/</span>
+            <span id="spanPageTotal">0</span>
+          </div>
+          <button id="btnNextPage" class="dock-icon-btn" title="Next Page (→)">
+            <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <div class="dock-divider"></div>
+
+          <!-- Zoom Controls -->
+          <button id="btnZoomOut" class="dock-icon-btn" title="Zoom Out">
+            <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button id="spanZoomPct" class="dock-zoom-pill" title="Reset Zoom to 100%">100%</button>
+          <button id="btnZoomIn" class="dock-icon-btn" title="Zoom In">
+            <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button id="btnFitWidth" class="dock-chip-btn" title="Fit Page Width">Fit</button>
+
+          <div class="dock-divider"></div>
+
+          <!-- 5 Translucent Glass Highlighter Gems -->
+          <div class="dock-swatches" role="radiogroup" aria-label="Highlight Tint">
+            <button class="swatch-dot active" data-color="amber" style="--dot:#FBBF24" title="Amber Highlight"></button>
+            <button class="swatch-dot" data-color="emerald" style="--dot:#34D399" title="Emerald Highlight"></button>
+            <button class="swatch-dot" data-color="sky" style="--dot:#38BDF8" title="Cyan Highlight"></button>
+            <button class="swatch-dot" data-color="rose" style="--dot:#FB7185" title="Rose Highlight"></button>
+            <button class="swatch-dot" data-color="violet" style="--dot:#A78BFA" title="Violet Highlight"></button>
+          </div>
+
+          <button id="btnClearMarks" class="dock-icon-btn danger-hover" title="Clear Highlights on Page">
+            <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Draggable Frosted Split Handle -->
+    <div id="splitResizer" class="split-resizer" title="Drag to resize Note Studio">
+      <div class="resizer-pill"></div>
+    </div>
+
+    <!-- 5. Right Spatial Note Studio Glass Sheet -->
+    <section id="notesPane" class="glass-sheet note-studio">
+      <!-- Studio Top Header -->
+      <div class="studio-header">
+        <div class="studio-title-wrap">
+          <div class="studio-badge-icon">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </div>
+          <div>
+            <h2>Note Studio</h2>
+            <span class="utf-tag">All-Language UTF-8</span>
+          </div>
+        </div>
+
+        <!-- View Mode Segmented Control -->
+        <div class="glass-segmented">
+          <button id="tabEditor" class="seg-btn active">Document</button>
+          <button id="tabCards" class="seg-btn">
+            <span>Cards</span>
+            <span id="clipCountChip" class="count-pill">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modern Interactive Format Chips Bar (No Old Select Box!) -->
+      <div class="format-bar">
+        <div class="format-chips" id="formatChipsGroup">
+          <button class="fmt-chip active" data-fmt="line" title="Line by Line">Lines</button>
+          <button class="fmt-chip" data-fmt="bullet" title="Bullet List">• List</button>
+          <button class="fmt-chip" data-fmt="numbered" title="Numbered List">1. Num</button>
+          <button class="fmt-chip" data-fmt="citation" title="Include Page Citation">[P.#]</button>
+          <button class="fmt-chip" data-fmt="comma" title="Comma Separated">Inline</button>
+        </div>
+
+        <label class="glass-switch" title="Auto-capture clicked & dragged text">
+          <input id="chkAutoCapture" type="checkbox" checked />
+          <span class="switch-pill"><span class="switch-knob"></span></span>
+          <span class="switch-text">Auto</span>
+        </label>
+      </div>
+
+      <!-- Hidden select kept synced for state compatibility -->
+      <select id="selectFormat" class="hidden" aria-hidden="true">
+        <option value="line" selected>Line by Line</option>
+        <option value="bullet">Bullet</option>
+        <option value="numbered">Numbered</option>
+        <option value="citation">Citation</option>
+        <option value="comma">Comma</option>
+        <option value="space">Space</option>
+      </select>
+
+      <!-- Editor View -->
+      <div id="viewEditor" class="studio-body">
+        <div class="editor-glass-well">
+          <textarea
+            id="notesTextarea"
+            class="studio-textarea"
+            placeholder="Click any word or drag across phrases on the PDF page — extracted text appears here instantaneously in full UTF-8..."
+            spellcheck="false"
+          ></textarea>
+          <div class="editor-subbar">
+            <div class="telemetry-counts">
+              <span id="statWords">0 words</span>
+              <span>·</span>
+              <span id="statChars">0 chars</span>
+            </div>
+            <button id="btnAddDivider" class="chip-action-btn" title="Insert Section Divider">
+              + Section Divider
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cards Timeline View -->
+      <div id="viewCards" class="studio-body clips-well hidden">
+        <div id="clipsEmptyMsg" class="clips-empty">
+          No highlights captured yet. Click any word or drag across text on the PDF!
+        </div>
+        <div id="clipsContainer" class="clips-container"></div>
+      </div>
+
+      <!-- Studio Action Footer -->
+      <footer class="studio-footer">
+        <button id="btnClearNotes" class="btn-icon-danger" title="Clear All Notes">
+          <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+
+        <div class="footer-cta-group">
+          <button id="btnCopyAll" class="btn-frosted" title="Copy All Notes">
+            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Copy All</span>
+          </button>
+          <button id="btnSaveNotes" class="btn-luminous" title="Export Notes (.txt / .md) (Ctrl+S)">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Export Notes</span>
+          </button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <!-- Help & Keyboard Shortcuts Frosted Modal -->
+  <div id="helpModal" class="modal-backdrop hidden">
+    <div class="glass-modal">
+      <div class="modal-header">
+        <div>
+          <h3>PDF NoteMaster Studio</h3>
+          <p class="modal-sub">Spatial Glassmorphism Multilingual Reader & Note Extractor</p>
+        </div>
+        <button id="btnCloseHelp" class="rail-icon-only" aria-label="Close">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-grid">
+        <div class="guide-card">
+          <h4>Click or Drag to Extract</h4>
+          <p>Hover any word on the PDF to preview its glass frame. Click once to highlight & capture, or drag across sentences to extract phrases in reading order.</p>
+        </div>
+        <div class="guide-card">
+          <h4>4 Live Glass Ambience Themes</h4>
+          <p>Switch between Prism Aurora, Daylight Pearl, Emerald Borealis, and Sunset Velvet directly from the left glass dock.</p>
+        </div>
+      </div>
+      <div class="shortcuts-table">
+        <div class="sc-row"><kbd>Ctrl + O</kbd><span>Open PDF file</span></div>
+        <div class="sc-row"><kbd>Ctrl + S</kbd><span>Export notes (.txt / .md)</span></div>
+        <div class="sc-row"><kbd>Ctrl + F</kbd><span>Search active page</span></div>
+        <div class="sc-row"><kbd>← / →</kbd><span>Previous / Next page</span></div>
+        <div class="sc-row"><kbd>Ctrl + Wheel</kbd><span>Smooth zoom (50% – 300%)</span></div>
+        <div class="sc-row"><kbd>F1</kbd><span>Open / Close guide</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clear Confirmation Frosted Modal -->
+  <div id="confirmClearModal" class="modal-backdrop hidden">
+    <div class="glass-modal compact-modal">
+      <h3>Clear Note Studio?</h3>
+      <p class="modal-sub">All text in the editor and captured cards will be cleared.</p>
+      <div class="modal-actions">
+        <button id="btnCancelClear" class="btn-frosted">Cancel</button>
+        <button id="btnConfirmClear" class="btn-danger-solid">Clear All</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Glass Toast Notification -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

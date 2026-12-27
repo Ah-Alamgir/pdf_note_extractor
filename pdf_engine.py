@@ -4,6 +4,7 @@ Uses PyMuPDF (pymupdf) for fast, accurate rendering and unicode text extraction.
 """
 
 import os
+import base64
 import pymupdf
 from PIL import Image
 
@@ -77,6 +78,24 @@ class PDFEngine:
         scale_x = pix.width / page.rect.width
         scale_y = pix.height / page.rect.height
         return (img, scale_x, scale_y)
+
+    def render_page_png_b64(self, page_num: int, dpi_scale: float = 2.0) -> dict:
+        """
+        Renders a PDF page directly to a base64 PNG data URL using MuPDF's fast C encoder,
+        returning dimensions in PDF points alongside pixel dimensions.
+        """
+        page = self.get_page(page_num)
+        matrix = pymupdf.Matrix(dpi_scale, dpi_scale)
+        pix = page.get_pixmap(matrix=matrix, alpha=False)
+        png_bytes = pix.tobytes("png")
+        b64_str = base64.b64encode(png_bytes).decode("ascii")
+        return {
+            "dataUrl": f"data:image/png;base64,{b64_str}",
+            "pdfWidth": float(page.rect.width),
+            "pdfHeight": float(page.rect.height),
+            "pixelWidth": int(pix.width),
+            "pixelHeight": int(pix.height),
+        }
 
     def get_words(self, page_num: int) -> list[tuple]:
         """

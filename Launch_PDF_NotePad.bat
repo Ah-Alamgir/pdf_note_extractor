@@ -1,8 +1,8 @@
 @echo off
-title PDF NoteMaster Launcher
+title PDF NoteMaster - Glass Edition Launcher
 cd /d "%~dp0"
-start "" pyw main.py
+start "" pyw -3.14 main.py
 if errorlevel 1 (
-    echo Launching with standard python interpreter...
-    py main.py
+    py -3.14 main.py
+    if errorlevel 1 py main.py
 )
